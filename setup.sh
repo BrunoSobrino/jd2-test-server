@@ -26,18 +26,20 @@ else
 fi
 
 # 2) Pre-crear la config ANTES del primer arranque (así JD2 no pregunta nada).
-#    MyJDownloader: sin cuenta, autoconnect en true (igual que el default de
-#    jlesage/docker-jdownloader-2). El API local en 3129 no necesita cuenta.
+#    MyJDownloader: SIN cuenta y autoconnect en FALSE. Con autoconnect en true
+#    y la cuenta vacía, JD2 se quedaba colgado en silencio esperando el login
+#    de MyJDownloader (vivo pero sin log y sin API). El API local en 3129 NO
+#    necesita cuenta ni MyJDownloader, así que no se pierde nada.
 MYJD="$CFG_DIR/org.jdownloader.api.myjdownloader.MyJDownloaderSettings.json"
 cat > "$MYJD" <<'JSON'
 {
-  "autoconnectenabledv2" : true,
+  "autoconnectenabledv2" : false,
   "email" : "",
   "password" : "",
   "devicename" : "JD2-Replit"
 }
 JSON
-echo "[setup] MyJDownloaderSettings.json listo (sin cuenta, solo API local)."
+echo "[setup] MyJDownloaderSettings.json listo (sin cuenta, autoconnect off, solo API local)."
 
 #    Carpeta de descargas -> ./downloads
 #    La clave en cfg/org.jdownloader.settings.GeneralSettings.json es
