@@ -16,6 +16,7 @@
 //   JD_API_PORT     puerto del API de JD2 (por defecto 3129)
 
 const http = require('http');
+const net = require('net');
 const fs = require('fs');
 const path = require('path');
 
@@ -61,16 +62,22 @@ function unauthorized(res) {
 }
 
 function jd2Alive() {
+  // Solo se abre la conexión TCP y se cierra, sin mandar ningún dato.
+  // Antes se hacía un http.get a "/" y JD2 recibía un "GET / HTTP/1.1" que
+  // su servidor no entiende: lo intentaba leer como tamaño de chunk
+  // hexadecimal y tiraba NumberFormatException en el log.
   return new Promise((resolve) => {
-    const req = http.get({ host: JD_HOST, port: JD_PORT, path: '/', timeout: 2000 }, (res) => {
-      res.resume();
+    const socket = net.connect(JD_PORT, JD_HOST);
+    socket.setTimeout(2000);
+    socket.on('connect', () => {
+      socket.destroy();
       resolve(true);
     });
-    req.on('timeout', () => {
-      req.destroy();
+    socket.on('timeout', () => {
+      socket.destroy();
       resolve(false);
     });
-    req.on('error', () => resolve(false));
+    socket.on('error', () => resolve(false));
   });
 }
 
