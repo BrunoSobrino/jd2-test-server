@@ -2,3 +2,7 @@ run = "bash start.sh"
 
 [nix]
 channel = "stable-25_05"
+
+[deployment]
+deploymentTarget = "cloudrun"
+run = "bash start.sh"
