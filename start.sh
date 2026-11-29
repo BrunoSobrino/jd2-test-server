@@ -22,12 +22,28 @@ echo "[start] Puente PID $BRIDGE_PID"
 # 2) Setup (idempotente: la primera actualización tarda ~20 min)
 bash setup.sh
 
-# 3) Arrancar JD2 en segundo plano (headless, con límite de RAM para el plan gratis).
+# 3) Arrancar JD2 en segundo plano (headless).
+#    -Xmx256m: el plan gratis de Replit tiene poca RAM; con 512m JD2 moría
+#    al instante sin dejar ni un byte en jd2.log ni carpeta en logs/
+#    (lo mataba el sistema por memoria antes de inicializar su logging).
+#    stdbuf -oL -eL (si existe): salida línea por línea para que jd2.log
+#    se llene en vivo y no se pierda todo si el proceso muere.
 #    stdin en /dev/null para que nunca se quede esperando teclas.
 echo "[start] Arrancando JDownloader 2..."
-nohup java -Djava.awt.headless=true -Xmx512m -jar "$PWD/JDownloader.jar" > jd2.log 2>&1 < /dev/null &
+if command -v stdbuf >/dev/null 2>&1; then
+  nohup stdbuf -oL -eL java -Djava.awt.headless=true -Xmx256m -jar "$PWD/JDownloader.jar" > jd2.log 2>&1 < /dev/null &
+else
+  nohup java -Djava.awt.headless=true -Xmx256m -jar "$PWD/JDownloader.jar" > jd2.log 2>&1 < /dev/null &
+fi
 JD2_PID=$!
 echo "[start] JD2 PID $JD2_PID (log en jd2.log)"
+sleep 10
+if kill -0 $JD2_PID 2>/dev/null; then
+  echo "[start] JD2 sigue vivo a los 10 s (PID $JD2_PID)."
+else
+  echo "[start] AVISO: JD2 ya NO está vivo a los 10 s (PID $JD2_PID murió). Revisa jd2.log y la carpeta logs/."
+fi
+free -m 2>/dev/null | head -2 || true
 
 # 4) Esperar a que el API de JD2 responda en 127.0.0.1:3129 (hasta 10 min).
 #    Solo informativo: el puente ya está arriba.
