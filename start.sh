@@ -15,12 +15,15 @@ echo "[start] JD2 PID $JD2_PID (log en jd2.log)"
 
 # 3) Esperar a que el API de JD2 responda en 127.0.0.1:3129 (hasta 10 min;
 #    el primer arranque real también puede tardar si quedó actualización pendiente).
+#    Se usa el código de salida de curl (0 = JD2 respondió, distinto de 0 = no hay
+#    nada). NO se usa -w "%{http_code}" con "|| echo 000": curl ya imprime "000"
+#    cuando falla y el echo lo duplicaba a "000000", con lo que el chequeo
+#    [ "$CODE" != "000" ] siempre daba verdadero y el arranque no esperaba nada.
 echo "[start] Esperando al API de JD2 en 127.0.0.1:3129 (hasta 10 min)..."
 UP=0
 for i in $(seq 1 120); do
-  CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "http://127.0.0.1:3129/" 2>/dev/null || echo "000")
-  if [ "$CODE" != "000" ]; then
-    echo "[start] JD2 responde (HTTP $CODE)."
+  if curl -s -o /dev/null --max-time 5 "http://127.0.0.1:3129/" 2>/dev/null; then
+    echo "[start] JD2 responde."
     UP=1
     break
   fi
