@@ -3,9 +3,13 @@
 //
 // Endpoints:
 //   GET  /                 -> página de estado (sin auth)
-//   GET  /health           -> {"ok":true,"jd2":true|false} (sin auth)
-//   /api/*                 -> proxy al API local de JD2 en 127.0.0.1:3129 (Basic auth)
+//   GET  /health           -> {"ok":true,"jd2":true|false,"port":3129|3128|null} (sin auth)
+//   /api/*                 -> proxy al API local de JD2 en 127.0.0.1:3129 o 3128 (Basic auth)
 //   GET  /files/<nombre>   -> descarga el archivo de la carpeta de descargas (Basic auth)
+//
+// El API local de JD2 (deprecated) puede escuchar en 3129 o en 3128 según la
+// versión/configuración, así que el puente prueba los dos puertos y usa el
+// que responda. El puerto de JD_API_PORT se prueba primero.
 //
 // Variables de entorno:
 //   PORT            puerto del puente (lo pone Replit; por defecto 8080)
@@ -13,7 +17,7 @@
 //   JD_API_PASSWORD contraseña para el Basic auth (obligatorio)
 //   JD_DOWNLOAD_DIR carpeta de descargas de JD2 (por defecto ./downloads)
 //   JD_API_HOST     host del API de JD2 (por defecto 127.0.0.1)
-//   JD_API_PORT     puerto del API de JD2 (por defecto 3129)
+//   JD_API_PORT     puerto preferido del API de JD2 (por defecto 3129)
 
 const http = require('http');
 const net = require('net');
@@ -27,6 +31,9 @@ const DOWNLOAD_DIR = path.resolve(process.env.JD_DOWNLOAD_DIR || './downloads');
 const JD_HOST = process.env.JD_API_HOST || '127.0.0.1';
 const JD_PORT = parseInt(process.env.JD_API_PORT || '3129', 10);
 const MAX_BODY = 10 * 1024 * 1024; // 10 MB
+// Puertos a probar para el API de JD2: el configurado primero, luego el otro
+// (3129 <-> 3128). El API deprecated escucha en uno de los dos según versión.
+const JD_PORTS = JD_PORT === 3129 ? [3129, 3128] : JD_PORT === 3128 ? [3128, 3129] : [JD_PORT, 3129, 3128];
 
 if (!JD_USER || !JD_PASS) {
   console.error('[puente] ERROR: faltan JD_API_USER y/o JD_API_PASSWORD. Ponlas en los Secrets de Replit y vuelve a correr.');
@@ -61,13 +68,13 @@ function unauthorized(res) {
   res.end(JSON.stringify({ error: 'auth' }));
 }
 
-function jd2Alive() {
+function tryPort(port) {
   // Solo se abre la conexión TCP y se cierra, sin mandar ningún dato.
   // Antes se hacía un http.get a "/" y JD2 recibía un "GET / HTTP/1.1" que
   // su servidor no entiende: lo intentaba leer como tamaño de chunk
   // hexadecimal y tiraba NumberFormatException en el log.
   return new Promise((resolve) => {
-    const socket = net.connect(JD_PORT, JD_HOST);
+    const socket = net.connect(port, JD_HOST);
     socket.setTimeout(2000);
     socket.on('connect', () => {
       socket.destroy();
@@ -79,6 +86,31 @@ function jd2Alive() {
     });
     socket.on('error', () => resolve(false));
   });
+}
+
+// Puerto del API de JD2 detectado (caché breve para no probar en cada llamada).
+let apiPort = null;
+let apiPortCheckedAt = 0;
+const API_PORT_CACHE_MS = 30000;
+
+async function findApiPort() {
+  const now = Date.now();
+  if (apiPort !== null && now - apiPortCheckedAt < API_PORT_CACHE_MS) return apiPort;
+  for (const port of JD_PORTS) {
+    // eslint-disable-next-line no-await-in-loop
+    if (await tryPort(port)) {
+      apiPort = port;
+      apiPortCheckedAt = now;
+      return port;
+    }
+  }
+  apiPort = null;
+  apiPortCheckedAt = now;
+  return null;
+}
+
+function jd2Alive() {
+  return findApiPort().then((port) => ({ alive: port !== null, port }));
 }
 
 const server = http.createServer((req, res) => {
@@ -93,8 +125,8 @@ const server = http.createServer((req, res) => {
   }
 
   if (req.method === 'GET' && pathname === '/health') {
-    jd2Alive().then((alive) => {
-      sendJson(res, 200, { ok: true, jd2: alive, time: new Date().toISOString() });
+    jd2Alive().then(({ alive, port }) => {
+      sendJson(res, 200, { ok: true, jd2: alive, port: port || null, time: new Date().toISOString() });
     });
     return;
   }
@@ -131,21 +163,31 @@ const server = http.createServer((req, res) => {
       // body ambiguo y la respuesta sale vacía).
       delete headers['transfer-encoding'];
       if (body.length) headers['content-length'] = String(body.length);
-      const proxy = http.request(
-        { host: JD_HOST, port: JD_PORT, path: jdPath, method: req.method, headers, timeout: 60000 },
-        (jdRes) => {
-          res.writeHead(jdRes.statusCode, jdRes.headers);
-          jdRes.pipe(res);
+      findApiPort().then((port) => {
+        if (port === null || res.headersSent) {
+          if (!res.headersSent) sendJson(res, 502, { error: 'jd2 no responde' });
+          return;
         }
-      );
-      proxy.on('timeout', () => {
-        proxy.destroy();
-        sendJson(res, 502, { error: 'jd2 timeout' });
+        const proxy = http.request(
+          { host: JD_HOST, port, path: jdPath, method: req.method, headers, timeout: 60000 },
+          (jdRes) => {
+            res.writeHead(jdRes.statusCode, jdRes.headers);
+            jdRes.pipe(res);
+          }
+        );
+        proxy.on('timeout', () => {
+          proxy.destroy();
+          sendJson(res, 502, { error: 'jd2 timeout' });
+        });
+        proxy.on('error', () => {
+          // El puerto detectado ya no responde: limpiar el caché para que la
+          // próxima llamada vuelva a detectar (3129 <-> 3128).
+          apiPort = null;
+          apiPortCheckedAt = 0;
+          sendJson(res, 502, { error: 'jd2 no responde' });
+        });
+        proxy.end(body);
       });
-      proxy.on('error', () => {
-        sendJson(res, 502, { error: 'jd2 no responde' });
-      });
-      proxy.end(body);
     });
     req.on('error', () => {
       sendJson(res, 400, { error: 'bad request' });
@@ -190,5 +232,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log('[puente] Escuchando en 0.0.0.0:' + PORT + ' | JD2 en ' + JD_HOST + ':' + JD_PORT + ' | descargas en ' + DOWNLOAD_DIR);
+  console.log('[puente] Escuchando en 0.0.0.0:' + PORT + ' | JD2 en ' + JD_HOST + ':' + JD_PORTS.join('/') + ' | descargas en ' + DOWNLOAD_DIR);
 });
