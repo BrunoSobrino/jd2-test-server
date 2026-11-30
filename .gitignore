@@ -1,9 +1,17 @@
 # Archivos de JD2 (se descargan/crean al arrancar, no van al repo)
 JDownloader.jar
+Core.jar
 cfg/
 downloads/
 logs/
 tmp/
 update/
+jd/
+libs/
+extensions/
+licenses/
+themes/
+translations/
+java/
 *.log
 *.pid
