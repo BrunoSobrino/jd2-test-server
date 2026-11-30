@@ -41,6 +41,19 @@ cat > "$MYJD" <<'JSON'
 JSON
 echo "[setup] MyJDownloaderSettings.json listo (sin cuenta, autoconnect off, solo API local)."
 
+#    API local (RemoteAPI, puerto 3129): el API "deprecated" que usa RE-JD y
+#    el bot viene APAGADO por defecto en los JD2 nuevos. Sin esto JD2 corre
+#    (hace sus chequeos de actualización cada hora) pero nada escucha en el
+#    3129 y /health siempre dice jd2:false. Se enciende con
+#    "deprecatedapienabled": true (el puerto por defecto ya es 3129).
+REMOTEAPI="$CFG_DIR/org.jdownloader.api.RemoteAPIConfig.json"
+cat > "$REMOTEAPI" <<'JSON'
+{
+  "deprecatedapienabled" : true
+}
+JSON
+echo "[setup] RemoteAPIConfig.json listo (deprecated API en 3129 activado)."
+
 #    Carpeta de descargas -> ./downloads
 #    La clave en cfg/org.jdownloader.settings.GeneralSettings.json es
 #    "defaultdownloadfolder" (así, en minúsculas).
@@ -64,8 +77,8 @@ if [ ! -f "$JD_DIR/Core.jar" ]; then
   echo "[setup] Primera actualización de JD2 (tarda ~20 min, es normal)..."
   timeout 1500 java -Djava.awt.headless=true -jar "$JD_DIR/JDownloader.jar" -norestart < /dev/null || true
   echo "[setup] Primera actualización terminada."
-  # JD2 pudo reescribir la config durante la actualización; se repone la
-  # carpeta de descargas por si acaso.
+  # JD2 pudo reescribir la config durante la actualización; se reponen la
+  # carpeta de descargas y el API local por si acaso.
   node -e '
     const fs = require("fs");
     const file = process.argv[1];
@@ -75,6 +88,12 @@ if [ ! -f "$JD_DIR/Core.jar" ]; then
     data.defaultdownloadfolder = dir;
     fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
   ' "$GENERAL" "$DOWNLOADS_DIR"
+  cat > "$REMOTEAPI" <<'JSON'
+{
+  "deprecatedapienabled" : true
+}
+JSON
+  echo "[setup] RemoteAPIConfig.json repuesto (deprecated API en 3129 activado)."
 else
   echo "[setup] Core.jar ya existe, no hace falta la primera actualización."
 fi
