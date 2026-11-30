@@ -48,19 +48,21 @@ start_jd2() {
   free -m 2>/dev/null | head -2 || true
 }
 
-# 4) Esperar a que el API de JD2 responda en 127.0.0.1:3129 (hasta 30 min).
-#    Si JD2 sale durante la espera (p. ej. tras instalar una actualización),
-#    se vuelve a lanzar (hasta 3 reinicios) y se sigue esperando.
-#    Solo informativo: el puente ya está arriba.
-#    Se usa /dev/tcp (solo abre la conexión, no manda datos). NO se usa curl
-#    con "GET /": JD2 no entiende ese request y tira NumberFormatException.
-echo "[start] Esperando al API de JD2 en 127.0.0.1:3129 (hasta 30 min)..."
+# 4) Esperar a que el API de JD2 responda en 127.0.0.1:3129 o 3128 (hasta
+#    30 min). El API deprecated escucha en uno de los dos según la versión
+#    (el puente también prueba los dos). Si JD2 sale durante la espera
+#    (p. ej. tras instalar una actualización), se vuelve a lanzar (hasta 3
+#    reinicios) y se sigue esperando. Solo informativo: el puente ya está
+#    arriba. Se usa /dev/tcp (solo abre la conexión, no manda datos). NO se
+#    usa curl con "GET /": JD2 no entiende ese request y tira
+#    NumberFormatException.
+echo "[start] Esperando al API de JD2 en 127.0.0.1:3129/3128 (hasta 30 min)..."
 UP=0
 RESTARTS=0
 DUMPED=0
 start_jd2
 for i in $(seq 1 360); do
-  if (exec 3<>/dev/tcp/127.0.0.1/3129) 2>/dev/null; then
+  if (exec 3<>/dev/tcp/127.0.0.1/3129) 2>/dev/null || (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null; then
     echo "[start] JD2 responde."
     UP=1
     break

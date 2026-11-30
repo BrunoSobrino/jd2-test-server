@@ -26,20 +26,30 @@ else
 fi
 
 # 2) Pre-crear la config ANTES del primer arranque (así JD2 no pregunta nada).
-#    MyJDownloader: SIN cuenta y autoconnect en FALSE. Con autoconnect en true
-#    y la cuenta vacía, JD2 se quedaba colgado en silencio esperando el login
-#    de MyJDownloader (vivo pero sin log y sin API). El API local en 3129 NO
-#    necesita cuenta ni MyJDownloader, así que no se pierde nada.
+#    MyJDownloader: JD2 PIDE la cuenta en la consola en su primer arranque
+#    (oficial: hay que entrar el email y la contraseña; sin cuenta no
+#    termina de arrancar y el API nunca se levanta). Por eso la cuenta se
+#    pone en los Secrets de Replit como MYJD_EMAIL y MYJD_PASSWORD (cuenta
+#    gratis en https://my.jdownloader.org) y setup.sh la escribe en la
+#    config. Sin esas dos variables JD2 se queda en el prompt y tira
+#    "askLoginsOnConsole" (visto 2026-11-30 16:41). El API local NO
+#    necesita cuenta ni MyJDownloader, pero JD2 sí la pide para arrancar.
 MYJD="$CFG_DIR/org.jdownloader.api.myjdownloader.MyJDownloaderSettings.json"
-cat > "$MYJD" <<'JSON'
-{
-  "autoconnectenabledv2" : false,
-  "email" : "",
-  "password" : "",
-  "devicename" : "JD2-Replit"
+write_myjd_config() {
+  node -e '
+    const fs = require("fs");
+    const file = process.argv[1];
+    const email = process.env.MYJD_EMAIL || "";
+    const password = process.env.MYJD_PASSWORD || "";
+    const data = (email && password)
+      ? { autoconnectenabledv2: true, email, password, devicename: "JD2-Replit" }
+      : { autoconnectenabledv2: false, email: "", password: "", devicename: "JD2-Replit" };
+    fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+    if (email && password) console.log("[setup] MyJDownloaderSettings.json listo (con cuenta, autoconnect on).");
+    else console.log("[setup] AVISO: sin MYJD_EMAIL/MYJD_PASSWORD en Secrets, JD2 pedirá la cuenta de MyJDownloader en la consola y no arrancará. Crea una cuenta gratis en my.jdownloader.org y pon el email en MYJD_EMAIL y la contraseña en MYJD_PASSWORD.");
+  ' "$MYJD"
 }
-JSON
-echo "[setup] MyJDownloaderSettings.json listo (sin cuenta, autoconnect off, solo API local)."
+write_myjd_config
 
 #    API local (RemoteAPI, puerto 3129): el API "deprecated" que usa RE-JD y
 #    el bot viene APAGADO por defecto en los JD2 nuevos. Sin esto JD2 corre
@@ -78,7 +88,8 @@ if [ ! -f "$JD_DIR/Core.jar" ]; then
   timeout 1500 java -Djava.awt.headless=true -jar "$JD_DIR/JDownloader.jar" -norestart < /dev/null || true
   echo "[setup] Primera actualización terminada."
   # JD2 pudo reescribir la config durante la actualización; se reponen la
-  # carpeta de descargas y el API local por si acaso.
+  # cuenta de MyJDownloader, la carpeta de descargas y el API local.
+  write_myjd_config
   node -e '
     const fs = require("fs");
     const file = process.argv[1];
