@@ -6,3 +6,7 @@ channel = "stable-25_05"
 [deployment]
 deploymentTarget = "cloudrun"
 run = "bash start.sh"
+
+[[ports]]
+localPort = 8080
+externalPort = 80
