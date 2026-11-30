@@ -22,26 +22,22 @@ echo "[start] Puente PID $BRIDGE_PID"
 # 2) Setup (idempotente: la primera actualización tarda ~20 min)
 bash setup.sh
 
-# 3) Arrancar JD2 en segundo plano (headless).
-#    -Xmx256m: el plan gratis de Replit tiene poca RAM; con 512m JD2 moría
-#    al instante sin dejar ni un byte en jd2.log ni carpeta en logs/
-#    (lo mataba el sistema por memoria antes de inicializar su logging).
-#    stdbuf -oL -eL (si existe): salida línea por línea para que jd2.log
-#    se llene en vivo y no se pierda todo si el proceso muere.
-#    stdin en /dev/null para que nunca se quede esperando teclas.
+# 3) Arrancar JD2 en segundo plano (headless). Su salida va a la CONSOLA
+#    (no a jd2.log): jd2.log quedaba vacío siempre, ni siquiera el volcado
+#    de hilos (kill -3) aparecía, así que la redirección no sirve aquí y la
+#    consola es lo único visible. Se quita stdbuf: no afecta a Java (no usa
+#    el buffering de C). stdin en /dev/null para que nunca espere teclas.
+echo "[start] Java version:"
+java -version 2>&1 || echo "[start] AVISO: java -version falló."
 echo "[start] Arrancando JDownloader 2..."
-if command -v stdbuf >/dev/null 2>&1; then
-  nohup stdbuf -oL -eL java -Djava.awt.headless=true -Xmx256m -jar "$PWD/JDownloader.jar" > jd2.log 2>&1 < /dev/null &
-else
-  nohup java -Djava.awt.headless=true -Xmx256m -jar "$PWD/JDownloader.jar" > jd2.log 2>&1 < /dev/null &
-fi
+nohup java -Djava.awt.headless=true -Xmx256m -jar "$PWD/JDownloader.jar" < /dev/null &
 JD2_PID=$!
-echo "[start] JD2 PID $JD2_PID (log en jd2.log)"
+echo "[start] JD2 PID $JD2_PID (salida en la consola)"
 sleep 10
 if kill -0 $JD2_PID 2>/dev/null; then
   echo "[start] JD2 sigue vivo a los 10 s (PID $JD2_PID)."
 else
-  echo "[start] AVISO: JD2 ya NO está vivo a los 10 s (PID $JD2_PID murió). Revisa jd2.log y la carpeta logs/."
+  echo "[start] AVISO: JD2 ya NO está vivo a los 10 s (PID $JD2_PID murió). Revisa la consola y la carpeta logs/."
 fi
 free -m 2>/dev/null | head -2 || true
 
@@ -58,17 +54,17 @@ for i in $(seq 1 120); do
     break
   fi
   # A los 5 min sin respuesta, pedirle a Java un volcado de hilos (SIGQUIT):
-  # no mata el proceso, solo escribe en jd2.log en qué está atorado JD2.
+  # no mata el proceso, solo escribe en la consola en qué está atorado JD2.
   if [ "$i" -eq 60 ]; then
     echo "[start] JD2 lleva 5 min sin responder; pidiendo volcado de hilos (kill -3)..."
     kill -3 $JD2_PID 2>/dev/null || true
     sleep 10
-    echo "[start] Volcado pedido. Revisa jd2.log (líneas con 'Thread' y 'at ...')."
+    echo "[start] Volcado pedido. Revisa la consola (líneas con 'Thread' y 'at ...')."
   fi
   sleep 5
 done
 if [ "$UP" -eq 0 ]; then
-  echo "[start] AVISO: JD2 no respondió en 10 min. Revisa jd2.log (busca el volcado de hilos). El puente sigue arriba y reporta el estado en /health."
+  echo "[start] AVISO: JD2 no respondió en 10 min. Revisa la consola (busca el volcado de hilos). El puente sigue arriba y reporta el estado en /health."
 fi
 
 # 5) Mantener el proceso vivo esperando al puente (si el puente muere, el
