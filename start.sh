@@ -57,10 +57,18 @@ for i in $(seq 1 120); do
     UP=1
     break
   fi
+  # A los 5 min sin respuesta, pedirle a Java un volcado de hilos (SIGQUIT):
+  # no mata el proceso, solo escribe en jd2.log en qué está atorado JD2.
+  if [ "$i" -eq 60 ]; then
+    echo "[start] JD2 lleva 5 min sin responder; pidiendo volcado de hilos (kill -3)..."
+    kill -3 $JD2_PID 2>/dev/null || true
+    sleep 10
+    echo "[start] Volcado pedido. Revisa jd2.log (líneas con 'Thread' y 'at ...')."
+  fi
   sleep 5
 done
 if [ "$UP" -eq 0 ]; then
-  echo "[start] AVISO: JD2 no respondió en 10 min. Revisa jd2.log. El puente sigue arriba y reporta el estado en /health."
+  echo "[start] AVISO: JD2 no respondió en 10 min. Revisa jd2.log (busca el volcado de hilos). El puente sigue arriba y reporta el estado en /health."
 fi
 
 # 5) Mantener el proceso vivo esperando al puente (si el puente muere, el
