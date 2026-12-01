@@ -70,56 +70,68 @@ start_jd2() {
   free -m 2>/dev/null | head -2 || true
 }
 
-stage "PASO 4/4: Esperando a que el API de JD2 responda..."
+stage "PASO 4/4: Supervisando JD2 (relanzamiento sin límite)..."
 
-# 4) Esperar a que el API de JD2 responda en 127.0.0.1:3129 o 3128 (hasta
-#    30 min). El API deprecated escucha en uno de los dos según la versión
-#    (el puente también prueba los dos). Si JD2 sale durante la espera
-#    (p. ej. tras instalar una actualización), se vuelve a lanzar (hasta 3
-#    reinicios) y se sigue esperando. Solo informativo: el puente ya está
-#    arriba. Se usa /dev/tcp (solo abre la conexión, no manda datos). NO se
+# 4) Supervisión INDEFINIDA de JD2, en segundo plano. Antes este paso
+#    esperaba como máximo 30 min y solo relanzaba JD2 3 veces; si JD2 no
+#    respondía en ese rato (la primera actualización tarda ~20 min) o salía
+#    después, se quedaba abajo para siempre y solo un Redeploy lo revivía
+#    (eso pasó el 2026-12-01: /health en jd2:false indefinido). Ahora el
+#    bucle no termina nunca: mientras el contenedor viva, JD2 se relanza
+#    cada vez que sale, sin límite de intentos, y se sigue vigilando aun
+#    después de que responde por primera vez. El API deprecated escucha en
+#    127.0.0.1:3129 o 3128 según la versión (el puente también prueba los
+#    dos). Se usa /dev/tcp (solo abre la conexión, no manda datos). NO se
 #    usa curl con "GET /": JD2 no entiende ese request y tira
 #    NumberFormatException.
-echo "[start] Esperando al API de JD2 en 127.0.0.1:3129/3128 (hasta 30 min)..."
-UP=0
-RESTARTS=0
-DUMPED=0
-start_jd2
-for i in $(seq 1 360); do
-  if (exec 3<>/dev/tcp/127.0.0.1/3129) 2>/dev/null || (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null; then
-    echo "[start] ¡JD2 responde! El API está arriba. Todo listo."
-    UP=1
-    break
-  fi
-  if ! kill -0 $JD2_PID 2>/dev/null; then
-    if [ "$RESTARTS" -lt 3 ]; then
+echo "[start] Supervisando JD2 (relanzamiento sin límite) en segundo plano..."
+(
+  set +e
+  UP=0
+  RESTARTS=0
+  DUMPED=0
+  WAIT_ITERS=0
+  start_jd2
+  while true; do
+    if (exec 3<>/dev/tcp/127.0.0.1/3129) 2>/dev/null || (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null; then
+      if [ "$UP" -eq 0 ]; then
+        echo "[start] ¡JD2 responde! El API está arriba. Todo listo."
+        UP=1
+      fi
+      WAIT_ITERS=0
+      DUMPED=0
+    elif ! kill -0 $JD2_PID 2>/dev/null; then
+      # El API no responde y el proceso murió: relanzar sin límite.
       RESTARTS=$((RESTARTS + 1))
-      echo "[start] ¡ERROR DETECTADO! JD2 salió (PID $JD2_PID). Reinicio $RESTARTS/3..."
+      echo "[start] ¡ERROR DETECTADO! JD2 salió (PID $JD2_PID). Reinicio #$RESTARTS (sin límite)..."
+      UP=0
+      DUMPED=0
+      WAIT_ITERS=0
       sleep 5
       start_jd2
     else
-      echo "[start] ¡ERROR DETECTADO! JD2 salió y ya no quedan reinicios (3/3). Revisa la consola: busca 'No Console Available' (falta la cuenta de MyJDownloader en Secrets) o el último error de Java."
-      break
+      # JD2 vivo pero sin responder: sigue arrancando/actualizando.
+      WAIT_ITERS=$((WAIT_ITERS + 1))
+      # A los 5 min sin respuesta, pedirle a Java un volcado de hilos
+      # (SIGQUIT): no mata el proceso, solo escribe en la consola en
+      # qué está atorado JD2. Una sola vez por cada arranque.
+      if [ "$WAIT_ITERS" -eq 30 ] && [ "$DUMPED" -eq 0 ]; then
+        DUMPED=1
+        echo "[start] JD2 lleva 5 min sin responder; pidiendo volcado de hilos (kill -3)..."
+        kill -3 $JD2_PID 2>/dev/null || true
+        sleep 10
+        echo "[start] Volcado pedido. Revisa la consola (líneas con 'Thread' y 'at ...')."
+      fi
+      # Cada 5 min, avisar que se sigue esperando (para que se vea el avance).
+      if [ $((WAIT_ITERS % 30)) -eq 0 ]; then
+        echo "[start] Sigo esperando al API de JD2... van $((WAIT_ITERS / 6)) min. JD2 sigue vivo, solo tarda en arrancar."
+      fi
     fi
-  fi
-  # Cada 5 min, avisar que se sigue esperando (para que se vea el avance).
-  if [ $((i % 60)) -eq 0 ]; then
-    echo "[start] Sigo esperando al API de JD2... van $((i * 5 / 60)) min de 30. JD2 sigue vivo, solo tarda en arrancar."
-  fi
-  # A los 5 min sin respuesta, pedirle a Java un volcado de hilos (SIGQUIT):
-  # no mata el proceso, solo escribe en la consola en qué está atorado JD2.
-  if [ "$i" -eq 60 ] && [ "$DUMPED" -eq 0 ]; then
-    DUMPED=1
-    echo "[start] JD2 lleva 5 min sin responder; pidiendo volcado de hilos (kill -3)..."
-    kill -3 $JD2_PID 2>/dev/null || true
     sleep 10
-    echo "[start] Volcado pedido. Revisa la consola (líneas con 'Thread' y 'at ...')."
-  fi
-  sleep 5
-done
-if [ "$UP" -eq 0 ]; then
-  echo "[start] ¡ERROR DETECTADO! JD2 no respondió en 30 min. El puente sigue arriba y reporta el estado en /health. Posibles causas: (1) falta la cuenta de MyJDownloader en los Secrets (busca 'No Console Available' en la consola); (2) JD2 sigue actualizándose; (3) el API escucha en otro puerto. Revisa la consola y la verificación de MyJDownloader de [setup]."
-fi
+  done
+) &
+SUPERVISOR_PID=$!
+echo "[start] Supervisor de JD2 PID $SUPERVISOR_PID."
 
 # 5) Mantener el proceso vivo esperando al puente (si el puente muere, el
 #    deployment se detiene, que es lo correcto).
