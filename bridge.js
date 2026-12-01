@@ -141,6 +141,29 @@ function jd2Alive() {
   return findApiPort().then((port) => ({ alive: port !== null, port }));
 }
 
+// Busca un archivo por su nombre base dentro de un directorio y sus
+// subcarpetas (hasta maxDepth niveles). Devuelve la ruta completa o null.
+// JD2 a veces guarda el archivo en ./downloads/<paquete>/archivo.
+function findFileRecursive(dir, base, maxDepth) {
+  if (maxDepth < 0) return null;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isFile() && entry.name === base) return full;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const found = findFileRecursive(path.join(dir, entry.name), base, maxDepth - 1);
+    if (found) return found;
+  }
+  return null;
+}
+
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const pathname = u.pathname;
@@ -277,18 +300,44 @@ const server = http.createServer((req, res) => {
       sendJson(res, 400, { error: 'bad name' });
       return;
     }
-    const filePath = path.join(DOWNLOAD_DIR, base);
-    fs.stat(filePath, (err, st) => {
-      if (err || !st.isFile()) {
-        sendJson(res, 404, { error: 'no existe', file: base });
+    // JD2 guarda el archivo a veces en una subcarpeta del paquete
+    // (./downloads/<nombre del paquete>/menu.png) y no directo en
+    // ./downloads. Se busca primero arriba y luego en subcarpetas.
+    const serveFile = (filePath) => {
+      fs.stat(filePath, (err, st) => {
+        if (err || !st.isFile()) {
+          // No está: se registra qué hay en la carpeta de descargas para
+          // diagnosticar dónde lo puso JD2.
+          try {
+            const entries = fs.readdirSync(DOWNLOAD_DIR, { withFileTypes: true }).map((e) => e.isDirectory() ? e.name + '/' : e.name);
+            console.log('[files] "' + base + '" no existe. En ' + DOWNLOAD_DIR + ': ' + (entries.join(', ') || '(vacío)'));
+          } catch (e) {
+            console.log('[files] "' + base + '" no existe. No se pudo listar ' + DOWNLOAD_DIR + ': ' + e.message);
+          }
+          sendJson(res, 404, { error: 'no existe', file: base });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': st.size,
+          'Content-Disposition': 'attachment; filename="' + base.replace(/"/g, '') + '"',
+        });
+        fs.createReadStream(filePath).pipe(res);
+      });
+    };
+    const topPath = path.join(DOWNLOAD_DIR, base);
+    fs.stat(topPath, (err, st) => {
+      if (!err && st.isFile()) {
+        serveFile(topPath);
         return;
       }
-      res.writeHead(200, {
-        'Content-Type': 'application/octet-stream',
-        'Content-Length': st.size,
-        'Content-Disposition': 'attachment; filename="' + base.replace(/"/g, '') + '"',
-      });
-      fs.createReadStream(filePath).pipe(res);
+      const found = findFileRecursive(DOWNLOAD_DIR, base, 3);
+      if (found) {
+        console.log('[files] "' + base + '" encontrado en subcarpeta: ' + found);
+        serveFile(found);
+      } else {
+        serveFile(topPath); // dará el 404 con el listado de diagnóstico
+      }
     });
     return;
   }
