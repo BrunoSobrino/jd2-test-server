@@ -8,8 +8,16 @@
 set -e
 cd "$(dirname "$0")"
 
+# Aviso de etapa: una línea bien visible para seguir en qué parte va el
+# arranque (el usuario lo ve en los Logs de Replit).
+stage() {
+  echo "[start] ===== $1 ====="
+}
+
 # Asegurar las carpetas que usa el puente (por si el setup aún no corrió)
 mkdir -p downloads cfg
+
+stage "PASO 1/4: Arrancando el puente..."
 
 # 1) Puente PRIMERO (segundo plano) — responde al healthcheck desde ya.
 #    /health reporta jd2:false mientras JD2 no está arriba, pero "/" siempre
@@ -17,10 +25,24 @@ mkdir -p downloads cfg
 echo "[start] Arrancando el puente (responde al healthcheck)..."
 node bridge.js &
 BRIDGE_PID=$!
-echo "[start] Puente PID $BRIDGE_PID"
+echo "[start] Puente PID $BRIDGE_PID (ya responde al healthcheck)."
+
+stage "PASO 2/4: Configurando JD2 (setup)..."
 
 # 2) Setup (idempotente: la primera actualización tarda ~20 min)
 bash setup.sh
+
+# Revisión antes de arrancar JD2: si no hay cuenta de MyJDownloader, JD2
+# se va a atorar pidiéndola en la consola (no hay consola en el deployment)
+# y nunca va a levantar el API. Se avisa AQUÍ, antes de arrancar, para que
+# el error se vea claro y no haya que buscarlo entre los logs de JD2.
+if [ -z "$MYJD_EMAIL" ] || [ -z "$MYJD_PASSWORD" ]; then
+  echo "[start] ¡ERROR DETECTADO! No hay cuenta de MyJDownloader en los Secrets (MYJD_EMAIL/MYJD_PASSWORD). JD2 va a fallar pidiendo la cuenta en la consola. Pon las dos variables en los Secrets de Replit y vuelve a publicar. Sigo de todos modos por si JD2 arranca, pero lo más probable es que no responda."
+else
+  echo "[start] Cuenta de MyJDownloader configurada en Secrets. JD2 debe entrar solo."
+fi
+
+stage "PASO 3/4: Iniciando JD2..."
 
 # 3) Arrancar JD2 en segundo plano (headless), con reinicio controlado por
 #    start.sh (NO por el restarter propio de JD2).
@@ -35,7 +57,7 @@ echo "[start] Java version:"
 java -version 2>&1 || echo "[start] AVISO: java -version falló."
 
 start_jd2() {
-  echo "[start] Arrancando JDownloader 2..."
+  echo "[start] Ahora se está iniciando JD2..."
   nohup java -Djava.awt.headless=true -Xmx256m -jar "$PWD/JDownloader.jar" -norestart < /dev/null &
   JD2_PID=$!
   echo "[start] JD2 PID $JD2_PID (salida en la consola)"
@@ -43,10 +65,12 @@ start_jd2() {
   if kill -0 $JD2_PID 2>/dev/null; then
     echo "[start] JD2 sigue vivo a los 10 s (PID $JD2_PID)."
   else
-    echo "[start] AVISO: JD2 ya NO está vivo a los 10 s (PID $JD2_PID murió). Revisa la consola y la carpeta logs/."
+    echo "[start] ¡ERROR DETECTADO! JD2 ya NO está vivo a los 10 s (PID $JD2_PID murió). Revisa la consola: busca 'No Console Available' (falta la cuenta de MyJDownloader en Secrets) o un error de Java."
   fi
   free -m 2>/dev/null | head -2 || true
 }
+
+stage "PASO 4/4: Esperando a que el API de JD2 responda..."
 
 # 4) Esperar a que el API de JD2 responda en 127.0.0.1:3129 o 3128 (hasta
 #    30 min). El API deprecated escucha en uno de los dos según la versión
@@ -63,20 +87,24 @@ DUMPED=0
 start_jd2
 for i in $(seq 1 360); do
   if (exec 3<>/dev/tcp/127.0.0.1/3129) 2>/dev/null || (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null; then
-    echo "[start] JD2 responde."
+    echo "[start] ¡JD2 responde! El API está arriba. Todo listo."
     UP=1
     break
   fi
   if ! kill -0 $JD2_PID 2>/dev/null; then
     if [ "$RESTARTS" -lt 3 ]; then
       RESTARTS=$((RESTARTS + 1))
-      echo "[start] JD2 salió (PID $JD2_PID). Reinicio $RESTARTS/3..."
+      echo "[start] ¡ERROR DETECTADO! JD2 salió (PID $JD2_PID). Reinicio $RESTARTS/3..."
       sleep 5
       start_jd2
     else
-      echo "[start] JD2 salió y ya no quedan reinicios."
+      echo "[start] ¡ERROR DETECTADO! JD2 salió y ya no quedan reinicios (3/3). Revisa la consola: busca 'No Console Available' (falta la cuenta de MyJDownloader en Secrets) o el último error de Java."
       break
     fi
+  fi
+  # Cada 5 min, avisar que se sigue esperando (para que se vea el avance).
+  if [ $((i % 60)) -eq 0 ]; then
+    echo "[start] Sigo esperando al API de JD2... van $((i * 5 / 60)) min de 30. JD2 sigue vivo, solo tarda en arrancar."
   fi
   # A los 5 min sin respuesta, pedirle a Java un volcado de hilos (SIGQUIT):
   # no mata el proceso, solo escribe en la consola en qué está atorado JD2.
@@ -90,7 +118,7 @@ for i in $(seq 1 360); do
   sleep 5
 done
 if [ "$UP" -eq 0 ]; then
-  echo "[start] AVISO: JD2 no respondió en 30 min. Revisa la consola. El puente sigue arriba y reporta el estado en /health."
+  echo "[start] ¡ERROR DETECTADO! JD2 no respondió en 30 min. El puente sigue arriba y reporta el estado en /health. Posibles causas: (1) falta la cuenta de MyJDownloader en los Secrets (busca 'No Console Available' en la consola); (2) JD2 sigue actualizándose; (3) el API escucha en otro puerto. Revisa la consola y la verificación de MyJDownloader de [setup]."
 fi
 
 # 5) Mantener el proceso vivo esperando al puente (si el puente muere, el

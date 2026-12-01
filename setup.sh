@@ -16,6 +16,14 @@ DOWNLOADS_DIR="$JD_DIR/downloads"
 CFG_DIR="$JD_DIR/cfg"
 mkdir -p "$DOWNLOADS_DIR" "$CFG_DIR"
 
+# Aviso de etapa: una línea bien visible para seguir en qué parte va el
+# arranque (el usuario lo ve en los Logs de Replit).
+stage() {
+  echo "[setup] ===== $1 ====="
+}
+
+stage "PASO 1/3: Revisando JDownloader.jar..."
+
 # 1) JDownloader.jar
 if [ ! -f "$JD_DIR/JDownloader.jar" ]; then
   echo "[setup] Descargando JDownloader.jar..."
@@ -24,6 +32,8 @@ if [ ! -f "$JD_DIR/JDownloader.jar" ]; then
 else
   echo "[setup] JDownloader.jar ya existe."
 fi
+
+stage "PASO 2/3: Creando la configuración (cuenta, API local, descargas)..."
 
 # 2) Pre-crear la config ANTES del primer arranque (así JD2 no pregunta nada).
 #    MyJDownloader: JD2 PIDE la cuenta en la consola en su primer arranque
@@ -93,14 +103,18 @@ node -e '
   console.log("[setup] defaultdownloadfolder = " + dir);
 ' "$GENERAL" "$DOWNLOADS_DIR"
 
+stage "PASO 3/3: Primera actualización de JD2..."
+
 # 3) Primera actualización (descarga el núcleo de JD2).
 #    Se hace solo si falta Core.jar (si un intento anterior se cortó a la
 #    mitad, se vuelve a correr y la completa). Tarda ~20 min la primera vez.
 #    stdin en /dev/null para que JD2 no se quede esperando teclas.
 if [ ! -f "$JD_DIR/Core.jar" ]; then
-  echo "[setup] Primera actualización de JD2 (tarda ~20 min, es normal)..."
+  echo "[setup] Ahorita está actualizando JD2 (tarda ~20 min, es normal, no lo detengas)..."
+  START_TS=$(date +%s)
   timeout 1500 java -Djava.awt.headless=true -jar "$JD_DIR/JDownloader.jar" -norestart < /dev/null || true
-  echo "[setup] Primera actualización terminada."
+  ELAPSED=$(( $(date +%s) - START_TS ))
+  echo "[setup] Primera actualización terminada (tardó ${ELAPSED}s)."
   # JD2 pudo reescribir la config durante la actualización; se reponen la
   # cuenta de MyJDownloader, la carpeta de descargas y el API local.
   write_myjd_config
@@ -123,4 +137,4 @@ else
   echo "[setup] Core.jar ya existe, no hace falta la primera actualización."
 fi
 
-echo "[setup] Listo."
+stage "Configuración lista. Ahora se está iniciando JD2..."
