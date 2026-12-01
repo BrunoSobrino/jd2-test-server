@@ -48,6 +48,20 @@ write_myjd_config() {
     if (email && password) console.log("[setup] MyJDownloaderSettings.json listo (con cuenta, autoconnect on).");
     else console.log("[setup] AVISO: sin MYJD_EMAIL/MYJD_PASSWORD en Secrets, JD2 pedirá la cuenta de MyJDownloader en la consola y no arrancará. Crea una cuenta gratis en my.jdownloader.org y pon el email en MYJD_EMAIL y la contraseña en MYJD_PASSWORD.");
   ' "$MYJD"
+  # Verificación: leer el archivo de vuelta y confirmar que quedó con la
+  # cuenta (sin mostrar el email ni la contraseña en el log).
+  node -e '
+    const fs = require("fs");
+    const file = process.argv[1];
+    let ok = false, hasEmail = false, auto = false;
+    try {
+      const d = JSON.parse(fs.readFileSync(file, "utf8"));
+      hasEmail = typeof d.email === "string" && d.email.length > 0;
+      auto = d.autoconnectenabledv2 === true;
+      ok = hasEmail && auto;
+    } catch (e) { ok = false; }
+    console.log("[setup] Verificación MyJDownloader: archivo existe=" + fs.existsSync(file) + ", email configurado=" + (hasEmail ? "SÍ" : "NO") + ", autoconnect=" + (auto ? "on" : "off") + " -> " + (ok ? "OK, JD2 debe entrar solo." : "FALTA LA CUENTA: revisa los Secrets MYJD_EMAIL/MYJD_PASSWORD."));
+  ' "$MYJD"
 }
 write_myjd_config
 
