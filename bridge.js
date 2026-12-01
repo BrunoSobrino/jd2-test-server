@@ -109,6 +109,34 @@ async function findApiPort() {
   return null;
 }
 
+function logQuerySummary(jdPath, status, bodyBuf) {
+  // Resume la respuesta de queryPackages/queryLinks para el log: cuántos
+  // paquetes/enlaces devolvió JD2 y con qué nombres. Así se ve en la
+  // consola si el .jd llegó, si se creó el paquete y si hay formatos.
+  let text = '';
+  try {
+    text = bodyBuf.toString('utf8');
+  } catch {
+    console.log(`[api] ${jdPath} -> ${status} (${bodyBuf.length} bytes, no es texto)`);
+    return;
+  }
+  let data = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    console.log(`[api] ${jdPath} -> ${status} (${bodyBuf.length} bytes): ${text.slice(0, 200)}`);
+    return;
+  }
+  const list = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : []);
+  if (jdPath.includes('/queryPackages')) {
+    const names = list.map((p) => `${p.name || '?'} (${(p.links || []).length || 0} enlaces)`).slice(0, 5);
+    console.log(`[api] ${jdPath} -> ${status}, ${list.length} paquete(s): ${names.join(' | ') || '(ninguno)'}`);
+  } else {
+    const names = list.map((l) => `${l.name || l.url || '?'} (${l.bytesTotal || l.size || 0} bytes)`).slice(0, 5);
+    console.log(`[api] ${jdPath} -> ${status}, ${list.length} enlace(s): ${names.join(' | ') || '(ninguno)'}`);
+  }
+}
+
 function jd2Alive() {
   return findApiPort().then((port) => ({ alive: port !== null, port }));
 }
@@ -133,6 +161,7 @@ const server = http.createServer((req, res) => {
 
   if (pathname === '/api' || pathname.startsWith('/api/')) {
     if (!checkAuth(req)) {
+      console.log(`[api] 401 (auth fallida) ${req.method} ${pathname}`);
       unauthorized(res);
       return;
     }
@@ -154,6 +183,22 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       if (tooBig || res.headersSent) return;
       const body = Buffer.concat(chunks);
+      // Log de cada solicitud (para ver en la consola si el .jd llega):
+      // método, endpoint y un resumen del body (URL y packageName en
+      // addLinks; packageUUIDs en queryLinks). Sin mostrar credenciales.
+      let preview = '';
+      if (body.length) {
+        try {
+          const j = JSON.parse(body.toString('utf8'));
+          if (j.links) preview = ` links=${String(j.links).slice(0, 120)}`;
+          if (j.packageName) preview += ` paquete="${j.packageName}"`;
+          if (j.packageUUIDs) preview += ` uuids=${JSON.stringify(j.packageUUIDs).slice(0, 80)}`;
+          if (j.linkIds) preview += ` linkIds=${JSON.stringify(j.linkIds).slice(0, 80)}`;
+        } catch {
+          preview = ` body=${body.toString('utf8').slice(0, 120)}`;
+        }
+      }
+      console.log(`[api] ${req.method} ${jdPath}${preview}`);
       const headers = { ...req.headers };
       delete headers.host;
       delete headers.connection;
@@ -171,8 +216,28 @@ const server = http.createServer((req, res) => {
         const proxy = http.request(
           { host: JD_HOST, port, path: jdPath, method: req.method, headers, timeout: 60000 },
           (jdRes) => {
-            res.writeHead(jdRes.statusCode, jdRes.headers);
-            jdRes.pipe(res);
+            // queryPackages/queryLinks: se guarda la respuesta para resumirla
+            // en el log (cuántos paquetes/enlaces y sus nombres) y luego se
+            // reenvía tal cual al bot.
+            const isQuery = jdPath.includes('/queryPackages') || jdPath.includes('/queryLinks');
+            if (isQuery) {
+              const out = [];
+              jdRes.on('data', (c) => out.push(c));
+              jdRes.on('end', () => {
+                const respBody = Buffer.concat(out);
+                logQuerySummary(jdPath, jdRes.statusCode, respBody);
+                if (res.headersSent) return;
+                const rh = { ...jdRes.headers };
+                delete rh['transfer-encoding'];
+                rh['content-length'] = String(respBody.length);
+                res.writeHead(jdRes.statusCode, rh);
+                res.end(respBody);
+              });
+            } else {
+              console.log(`[api] ${req.method} ${jdPath} -> ${jdRes.statusCode}`);
+              res.writeHead(jdRes.statusCode, jdRes.headers);
+              jdRes.pipe(res);
+            }
           }
         );
         proxy.on('timeout', () => {
