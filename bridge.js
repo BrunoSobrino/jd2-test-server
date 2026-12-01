@@ -158,7 +158,10 @@ function findFileRecursive(dir, base, maxDepth) {
   }
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const found = findFileRecursive(path.join(dir, entry.name), base, maxDepth - 1);
+    const sub = path.join(dir, entry.name);
+    // Log de búsqueda: se ve en la consola de Replit qué carpetas revisa.
+    console.log('[files] buscando en: ' + sub);
+    const found = findFileRecursive(sub, base, maxDepth - 1);
     if (found) return found;
   }
   return null;
@@ -331,6 +334,8 @@ const server = http.createServer((req, res) => {
         serveFile(topPath);
         return;
       }
+      // No está en la raíz: se busca en subcarpetas (loading en los logs).
+      console.log('[files] "' + base + '" no está en la raíz, buscando en subcarpetas de ' + DOWNLOAD_DIR + '...');
       const found = findFileRecursive(DOWNLOAD_DIR, base, 3);
       if (found) {
         console.log('[files] "' + base + '" encontrado en subcarpeta: ' + found);
